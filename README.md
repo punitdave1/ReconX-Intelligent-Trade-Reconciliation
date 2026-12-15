@@ -78,8 +78,8 @@ ReconX uses `trade_id` as the primary matching key. It does not attempt fuzzy ma
 ### 1. Clone the repository
 
 ```powershell
-git clone https://github.com/YOUR-USERNAME/ReconX.git
-cd ReconX
+git clone https://github.com/punitdave1/ReconX-Intelligent-Trade-Reconciliation.git
+cd ReconX-Intelligent-Trade-Reconciliation
 ```
 
 ### 2. Create and activate a virtual environment
