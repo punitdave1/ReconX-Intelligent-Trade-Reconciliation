@@ -1,181 +1,183 @@
 # ReconX — Intelligent Trade Reconciliation Engine
 
-ReconX is a portfolio project that compares internal trade records with counterparty trade records, identifies exceptions, produces downloadable reports, and stores reconciliation run history in SQLite.
+**A Python-based post-trade reconciliation and exception-reporting application.**
 
-> **Project scope:** This is an educational/demo application. It is not connected to a broker, exchange, custodian, or employer system. It does not execute trades or move money. Use synthetic or appropriately licensed data only.
+ReconX compares internal and counterparty trade files, applies deterministic matching rules, identifies data-quality and trade discrepancies, and produces traceable reports for investigation. It combines capital markets domain knowledge with Python automation, financial controls, data analytics, and SQL-backed reporting.
+
+**Technology:** Python 3.10+ · Pandas · Streamlit · SQLite · pytest
+
+> Independent portfolio project using sample or user-provided CSV data. This is a local demonstration, not an employer production system, broker integration, or trading platform.
+
+## Measurable impact — sample reconciliation
+
+The following results were reproduced by running the repository's [included internal trades](data/sample/internal_trades.csv) and [counterparty trades](data/sample/counterparty_trades.csv) through the CLI with a quantity tolerance of `0` and price tolerance of `0.01`.
+
+| Input / output metric | Result |
+| --- | ---: |
+| Internal trade rows | 10 |
+| Counterparty trade rows | 10 |
+| Reconciliation detail records | 11 |
+| Matched | 8 |
+| Exceptions identified | 3 |
+| Match rate | 72.7% |
+| Exception rate | 27.3% |
+
+| Exception | Trade ID | Finding |
+| --- | --- | --- |
+| Price mismatch | `TRD1002` | Internal price 3,200.00 vs. counterparty price 3,200.50; difference of 0.50 exceeds tolerance |
+| Missing in counterparty | `TRD1009` | Internal record without a corresponding counterparty record |
+| Missing in internal | `TRD1011` | Counterparty record without a corresponding internal record |
+
+A single reconciliation run generated the 11 detail records and their status summary, exported the detail CSV, and persisted the run and details in SQLite.
+
+**Business value:** The workflow separates matched records from items requiring investigation, reducing the need to manually compare every record in the sample. It also provides source-row references and repeatable rules to support exception investigation.
+
+The match and exception rates use the number of reconciliation detail records as the denominator, consistent with the application's match-rate calculation. A detail record is not necessarily an input row: matched pairs produce one record and invalid or duplicate rows can produce separate records. These are demonstration results, not measured production cost savings, time savings, financial exposure, throughput, or accuracy against an independently validated benchmark.
 
 ## Business problem
 
-Financial operations teams need to compare two independently produced trade files and identify records that agree, are missing, contain field-level discrepancies, or require manual investigation. Manual spreadsheet comparison can be repetitive and difficult to audit.
+In post-trade operations, independently maintained internal and counterparty trade records need to be reconciled. Missing trades, inconsistent trade economics, duplicate identifiers and poor-quality source data can create uncertainty before downstream processing and settlement.
 
-ReconX demonstrates a repeatable workflow for this problem.
+Spreadsheet-based comparisons can work at small scale, but repeating them manually makes the investigation process harder to standardize, reproduce, and trace.
 
-## Features
+ReconX demonstrates a control-oriented alternative:
 
-- CSV upload for internal and counterparty trade files.
-- Required-column and row-level data validation.
-- Matching by `trade_id`.
-- Configurable quantity and price tolerances.
-- Exception categories:
-  - `MATCHED`
-  - `FIELD_MISMATCH`
-  - `MISSING_IN_COUNTERPARTY`
-  - `MISSING_IN_INTERNAL`
-  - `DUPLICATE_IN_INTERNAL`
-  - `DUPLICATE_IN_COUNTERPARTY`
-  - `INVALID_RECORD`
-- Downloadable detail and summary CSV reports.
-- SQLite persistence of run metadata and reconciliation details.
-- Command-line interface.
-- Automated unit tests.
+- **Reconcile:** compare two trade sources by a consistent identifier using configurable numerical tolerances.
+- **Detect:** distinguish missing trades, field discrepancies, duplicate IDs and invalid records.
+- **Investigate:** show the trade reference, source file row numbers, differing fields and validation notes.
+- **Report:** surface status counts, export CSV results, and retain the reconciliation run's metadata and detail records.
 
 ## Architecture
 
-```text
-CSV files
-   |
-   v
-Input validation and normalization
-   |
-   v
-Duplicate-ID detection
-   |
-   v
-Trade matching by trade_id
-   |
-   v
-Field comparison + tolerances
-   |
-   v
-Exception classification
-   |                  |
-   v                  v
-Streamlit UI       SQLite history
-   |
-   v
-CSV reports
+```mermaid
+flowchart TD
+    A[Internal trade CSV] --> C[Validation and normalization]
+    B[Counterparty trade CSV] --> C
+    C --> D[Duplicate ID detection]
+    D --> E[Exact trade_id matching]
+    E --> F[Field comparisons and tolerances]
+    C --> G[Invalid record exceptions]
+    D --> H[Duplicate ID exceptions]
+    F --> I[Reconciliation result]
+    G --> I
+    H --> I
+    I --> J[Streamlit metrics and CSV reports]
+    I --> K[CLI summary and detail CSV]
+    I --> L[(SQLite run and detail history)]
 ```
+
+| Layer | Implementation | Responsibility |
+| --- | --- | --- |
+| Input and reconciliation engine | [src/reconx/engine.py](src/reconx/engine.py) | CSV/DataFrame ingestion, schema validation, normalization, duplicate detection, exact matching and exception classification |
+| User interface | [app.py](app.py) | CSV upload and preview, configurable tolerances, status metrics and chart, detail view, CSV export and recent run history |
+| Batch interface | [src/reconx/cli.py](src/reconx/cli.py) | Command-line reconciliation, detail CSV generation, printed status summary and database persistence |
+| Persistence | [src/reconx/storage.py](src/reconx/storage.py) | SQLite tables for reconciliation runs and linked detail records |
+| Quality checks | [tests/test_engine.py](tests/test_engine.py) | Six unit tests covering matching, exceptions and tolerance validation |
 
 ## Data contract
 
-Both CSV files must contain these columns:
+Both input files must include the following columns. Column names are normalized by trimming whitespace and converting to lowercase.
 
 | Column | Meaning | Example |
-|---|---|---|
-| `trade_id` | Unique trade reference | TRD1001 |
+| --- | --- | --- |
+| `trade_id` | Trade reference; exact matching key | TRD1001 |
 | `trade_date` | Trade date | 2026-12-01 |
 | `account` | Account identifier | ACC001 |
 | `instrument` | Security or contract | RELIANCE |
 | `side` | BUY or SELL | BUY |
-| `quantity` | Trade quantity | 10 |
-| `price` | Trade price | 1450.00 |
+| `quantity` | Positive trade quantity | 10 |
+| `price` | Non-negative trade price | 1450.00 |
 | `currency` | Currency code | INR |
 
-ReconX uses `trade_id` as the primary matching key. It does not attempt fuzzy matching. Duplicate trade IDs are flagged instead of arbitrarily pairing records.
+See the two example CSVs in [data/sample/](data/sample/).
 
-## Setup (Windows PowerShell)
+## Reconciliation controls
 
-### 1. Clone the repository
+| Control | How it is implemented |
+| --- | --- |
+| Schema validation | Rejects input files missing required columns. |
+| Record validation | Trims text fields, parses dates and numbers, flags missing/unparseable required values, invalid sides, non-positive quantities and negative prices. |
+| Identifier ambiguity | Detects repeated IDs among valid rows in each source. Duplicate rows are reported rather than arbitrarily paired. |
+| Completeness | Checks the union of eligible trade IDs to identify records missing from either source. |
+| Field consistency | Compares trade date, account, instrument, side (case-insensitive), currency, quantity and price for unique paired IDs. |
+| Numerical tolerance | Accepts quantity and price differences within the respective non-negative absolute tolerance; larger differences are flagged. Defaults: quantity `0.0`, price `0.01`. |
+| Traceability | Records source row numbers, differing field names, validation notes, selected prices/quantities/accounts from each side, and run configuration. |
+
+Rows that fail validation are reported separately and excluded from matching. An ID duplicated in either valid input is excluded from matching on both sides; the duplicate exception is the actionable outcome, rather than an additional missing-trade flag for the opposite side.
+
+## Exception engine
+
+The engine assigns discrete statuses based on explicit rules. Each non-matched status identifies a different investigation path.
+
+| Status | Trigger | Investigation focus |
+| --- | --- | --- |
+| `MATCHED` | Unique valid ID on both sides; compared fields agree within tolerance | No discrepancy under the configured rules |
+| `FIELD_MISMATCH` | Paired valid ID with at least one differing field | Review the differing trade fields |
+| `MISSING_IN_COUNTERPARTY` | Eligible ID exists only in internal records | Check counterparty record availability |
+| `MISSING_IN_INTERNAL` | Eligible ID exists only in counterparty records | Check internal booking or source availability |
+| `DUPLICATE_IN_INTERNAL` | Repeated valid ID in the internal file | Review ambiguous internal records |
+| `DUPLICATE_IN_COUNTERPARTY` | Repeated valid ID in the counterparty file | Review ambiguous counterparty records |
+| `INVALID_RECORD` | Required value is missing/unparseable or a row validation rule fails | Correct source-data issues |
+
+The output is designed to support human review. It does not automatically correct trades, assign severity scores, resolve exceptions, or confirm settlement.
+
+### Reporting and run history
+
+The Streamlit interface presents input counts, match counts, exception counts, match rate and a status chart, with status-filter and CSV-download controls in the run result view. The CLI writes the detailed reconciliation CSV and prints a status summary.
+
+SQLite stores:
+
+- `reconciliation_runs`: run ID, UTC creation time, both input counts, tolerances and JSON status summary.
+- `reconciliation_details`: linked detail records with status, trade ID, source row references, field differences, notes and selected values from both files.
+
+The application also displays the ten most recent runs. This is local run traceability, not an immutable audit trail or maker-checker workflow.
+
+## Setup and reproduction
+
+### 1. Clone and install
+
+Requires Python 3.10 or later and Git. Run from the repository root.
 
 ```powershell
 git clone https://github.com/punitdave1/ReconX-Intelligent-Trade-Reconciliation.git
 cd ReconX-Intelligent-Trade-Reconciliation
-```
-
-### 2. Create and activate a virtual environment
-
-```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m pip install -e . --no-deps
 ```
 
-If PowerShell blocks activation, use:
+On macOS/Linux, create and activate the environment with `python3 -m venv .venv` and `source .venv/bin/activate`, then run the same two installation commands.
+
+### 2. Launch the dashboard
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+python -m streamlit run app.py
 ```
 
-### 3. Install dependencies
+Open the local URL provided by Streamlit, upload both CSV files from `data/sample/`, leave the tolerances at their defaults, and select **Run reconciliation**.
 
-```powershell
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-### 4. Launch the application
-
-```powershell
-streamlit run app.py
-```
-
-Streamlit will provide a local browser address. Upload the two sample files from `data/sample/` to test the application.
-
-## Run from the command line
+### 3. Reproduce the sample with the CLI
 
 ```powershell
 python -m reconx.cli --internal data/sample/internal_trades.csv --counterparty data/sample/counterparty_trades.csv --output output/reconciliation.csv --quantity-tolerance 0 --price-tolerance 0.01 --database data/reconx.db
 ```
 
-If running the CLI from the repository without installing the package, use:
+The CLI should report 10 rows on each side, 8 matched detail records and 3 exceptions. It writes the result to `output/reconciliation.csv` and records the run in `data/reconx.db`.
+
+### 4. Run the tests
 
 ```powershell
-$env:PYTHONPATH = "src"
-python -m reconx.cli --internal data/sample/internal_trades.csv --counterparty data/sample/counterparty_trades.csv --output output/reconciliation.csv
+python -m pytest -q
 ```
 
-## Run tests
-
-```powershell
-pytest -q
-```
-
-## Matching and exception logic
-
-1. ReconX checks that all required columns are present.
-2. It normalizes text fields and parses dates and numeric values.
-3. Rows with missing or invalid required values are classified as `INVALID_RECORD`.
-4. Repeated valid trade IDs within either file are classified as duplicates. These IDs are excluded from automatic matching.
-5. Remaining unique IDs are compared:
-   - Present in both files and within tolerances: `MATCHED`.
-   - Present in both but one or more fields differ: `FIELD_MISMATCH`.
-   - Only in the internal file: `MISSING_IN_COUNTERPARTY`.
-   - Only in the counterparty file: `MISSING_IN_INTERNAL`.
-6. The app stores the run and detail rows in SQLite and makes CSV reports available.
-
-Quantity and price tolerances are absolute differences. For example, a price tolerance of `0.01` accepts an absolute price difference of up to 0.01.
-
-## Known limitations
-
-- Matching is based on exact `trade_id`; no composite-key or fuzzy matching.
-- No partial-fill aggregation or one-to-many matching.
-- No market-calendar or settlement-date validation.
-- No FX conversion or currency normalization.
-- No authentication, role-based access, or production deployment controls.
-- SQLite is suitable for this local demo, not a high-volume multi-user production platform.
-- The application is not independently validated for regulated financial operations.
-
-## Suggested next enhancements
-
-- Composite matching rules when trade IDs differ.
-- Partial-fill and allocation matching.
-- Maker-checker review workflow.
-- Configurable field-level tolerances.
-- Role-based access and audit trail.
-- Database migration and production-grade database.
-- Data-quality and operational KPI dashboards.
-
-## Interview explanation
-
-**Short version:**  
-"I built ReconX, a Python-based trade reconciliation application. It accepts internal and counterparty trade CSVs, validates the data, matches records using a trade reference, applies configurable quantity and price tolerances, and classifies unmatched or discrepant records into exception categories. I used Pandas for data processing, Streamlit for the interface, SQLite for run history, and pytest for automated tests."
-
-Be clear that this is a self-built portfolio project using sample data. Do not describe it as an employer production system or claim measured business savings unless you have independently measured them.
+The repository includes tests for an exact match, a price mismatch beyond tolerance, a missing counterparty trade, duplicate internal IDs, invalid quantity, and rejection of a negative tolerance.
 
 ## Repository structure
 
 ```text
-ReconX/
-├── app.py
+.
+├── app.py                       # Streamlit interface
 ├── data/
 │   └── sample/
 │       ├── internal_trades.csv
@@ -183,17 +185,31 @@ ReconX/
 ├── src/
 │   └── reconx/
 │       ├── __init__.py
-│       ├── cli.py
-│       ├── engine.py
-│       └── storage.py
+│       ├── cli.py               # CLI entry point
+│       ├── engine.py            # Validation, matching, exception logic
+│       └── storage.py           # SQLite run history
 ├── tests/
 │   └── test_engine.py
-├── .gitignore
 ├── pyproject.toml
-├── README.md
-└── requirements.txt
+├── requirements.txt
+├── LICENSE
+└── README.md
 ```
+
+## Scope and known limitations
+
+- Exact trade-ID matching only; no composite/fuzzy matching, partial-fill aggregation or one-to-many matching.
+- No market-calendar, settlement-date, FX-conversion or external reference-data validation.
+- Missing trade IDs are correctly classified by the engine as `INVALID_RECORD`, but SQLite persistence can fail when a missing identifier is represented as a Pandas nullable value. This is a known persistence edge case.
+- The application does not provide authentication, authorization, maker-checker exception resolution, immutable audit logging or regulated production deployment controls.
+- It is not connected to any broker, exchange, custodian or employer system and does not execute trades or move money. Its controls and performance have not been independently validated for production.
+
+## Portfolio relevance
+
+ReconX demonstrates how a financial operations problem can be translated into data requirements, explicit reconciliation rules, a reusable Python engine, exception reporting and relational run history. The emphasis is on operational control design and analytics rather than routine manual reconciliation.
+
+Relevant to financial services business analysis, capital markets technology, finance analytics, reconciliation automation and operational transformation.
 
 ## License
 
-MIT License. See `LICENSE`.
+[MIT License](LICENSE).
